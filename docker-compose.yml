@@ -1,0 +1,31 @@
+services:
+
+  orthanc:
+    image: orthancteam/orthanc:latest
+    container_name: medbridge-orthanc
+    restart: unless-stopped
+    ports:
+      - "8042:8042"
+      - "4242:4242"
+    volumes:
+      - orthanc-storage:/var/lib/orthanc/db
+    environment:
+      ORTHANC_JSON: |
+        {
+          "Name": "MedBridge Orthanc",
+          "RemoteAccessAllowed": true,
+          "AuthenticationEnabled": true,
+          "RegisteredUsers": {
+            "${ORTHANC_USERNAME}": "${ORTHANC_PASSWORD}"
+          }
+        }
+
+  hapi-fhir:
+    image: hapiproject/hapi:latest
+    container_name: medbridge-hapi-fhir
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+
+volumes:
+  orthanc-storage:
