@@ -1,0 +1,51 @@
+services:
+
+  orthanc:
+    image: orthancteam/orthanc:latest
+    container_name: medbridge-orthanc
+    restart: unless-stopped
+    ports:
+      - "8042:8042"
+      - "4242:4242"
+    volumes:
+      - orthanc-storage:/var/lib/orthanc/db
+    environment:
+      ORTHANC_JSON: |
+        {
+          "Name": "MedBridge Orthanc",
+          "RemoteAccessAllowed": true,
+          "AuthenticationEnabled": true,
+          "RegisteredUsers": {
+            "${ORTHANC_USERNAME}": "${ORTHANC_PASSWORD}"
+          }
+        }
+
+  hapi-fhir:
+    image: hapiproject/hapi:latest
+    container_name: medbridge-hapi-fhir
+    restart: unless-stopped
+    ports:
+      - "${HAPI_FHIR_PORT}:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
+      HIBERNATE_DIALECT: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgresDialect
+    depends_on:
+      - hapi-db
+
+  hapi-db:
+    image: postgres:16-alpine
+    container_name: medbridge-hapi-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - hapi-fhir-storage:/var/lib/postgresql/data
+
+volumes:
+  orthanc-storage:
+  hapi-fhir-storage:
