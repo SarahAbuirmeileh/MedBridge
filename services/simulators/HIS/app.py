@@ -6,8 +6,16 @@ from pydantic import BaseModel, Field
 import uvicorn
 from dotenv import load_dotenv
 import sqlite3
+from fastapi.responses import FileResponse # return file instead of json
+from fastapi.staticfiles import StaticFiles
+
+from pathlib import Path    
 
 load_dotenv()
+
+
+# ------------------------------------------------
+# Environment variables
 
 HOST = os.getenv("HOST")
 HAPI_PORT = os.getenv("HAPI_PORT")
@@ -15,7 +23,15 @@ HAPI_BASE = os.getenv("HAPI_BASE", f"http://{HOST}:{HAPI_PORT}/fhir")
 FHIR_JSON = {"Accept": "application/fhir+json", "Content-Type": "application/fhir+json"}
 HIS_DB = os.getenv("HIS_DB", "his.sqlite3")
 
-app = FastAPI(title="Hospital Information System (HIS) Simulator")
+
+# Local exam codes. 
+EXAMS = {
+    "BRAIN-MR": {"text": "MRI Brain", "modality": "MR"},
+    "BRAIN-CT": {"text": "CT Brain", "modality": "CT"},
+}
+
+app = FastAPI(title="HIS Simulator")
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 # --------------------------------
 # class definitions
@@ -85,6 +101,13 @@ def db():
     )
     
     return con
+
+# --------------------------------------
+# endpoints
+
+@app.get("/")
+def home():
+    return FileResponse("./static/index.html")
 
 
 # -------------------------------------------------------------------------------------------- 
@@ -183,6 +206,12 @@ def create_order(order: Order):
     
     return {"message": "Order created successfully", "order_id": order_id, "accession": acc}
 
+
+#----------------------------------------------------------------
+
+@app.get("/exams")
+def exams():
+    return [{"code": k, **v} for k, v in EXAMS.items()]
 
 
 if __name__ == "__main__":

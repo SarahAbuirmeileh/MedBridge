@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>HIS Simulator – Doctor</title>
+  <link rel="stylesheet" href="/static/style.css">
+
+</head>
+<body>
+  <header class="app-bar">
+    <div>
+      <h1>Hospital Information System Simulator</h1>
+      <p>Doctor workstation</p>
+    </div>
+    <span class="badge badge--neutral">Simulated environment, synthetic data only</span>
+  </header>
+
+  <main class="workspace">
+    <div class="stack">
+      <section class="card" aria-labelledby="patient-h">
+        <h2 id="patient-h">Patient</h2>
+
+        <div class="tabs" role="tablist" aria-label="Patient source">
+          <button type="button" role="tab" id="tab-existing" aria-controls="panel-existing" aria-selected="true">Existing patient</button>
+          <button type="button" role="tab" id="tab-new" aria-controls="panel-new" aria-selected="false" tabindex="-1">New patient</button>
+        </div>
+
+        <div id="panel-existing" role="tabpanel" aria-labelledby="tab-existing">
+          <form id="search-form" class="search" role="search">
+            <label class="field">
+              <span>Family or given name</span>
+              <input id="q" name="q" type="search" placeholder="Smith" autocomplete="off">
+            </label>
+            <button class="btn btn--primary" type="submit">Search</button>
+          </form>
+          <div id="results" aria-live="polite"></div>
+        </div>
+
+        <form id="panel-new" role="tabpanel" aria-labelledby="tab-new" hidden>
+          <div class="grid">
+            <label class="field"><span>Given name</span><input id="given" required autocomplete="off"></label>
+            <label class="field"><span>Family name</span><input id="family" required autocomplete="off"></label>
+            <label class="field">
+              <span>Gender</span>
+              <select id="gender" required>
+                <option value="female">Female</option>
+                <option value="male">Male</option>
+                <option value="other">Other</option>
+                <option value="unknown">Unknown</option>
+              </select>
+            </label>
+            <label class="field"><span>Date of birth</span><input id="dob" type="date" required></label>
+          </div>
+          <button class="btn btn--primary" type="submit">Save patient to HAPI FHIR</button>
+          <p class="msg" id="new-msg" role="status"></p>
+        </form>
+      </section>
+
+      <section class="card" id="order-section" aria-labelledby="order-h" hidden>
+        <h2 id="order-h">Imaging request</h2>
+
+        <div class="patient-summary">
+          <dl id="patient-summary"></dl>
+          <button type="button" class="btn btn--text" id="btn-clear">Change patient</button>
+        </div>
+
+        <form id="order-form">
+          <div class="grid">
+            <label class="field"><span>Exam</span><select id="exam" required></select></label>
+            <label class="field">
+              <span>Priority</span>
+              <select id="priority">
+                <option value="routine">Routine</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Clinical reason</span>
+            <textarea id="reason" rows="3" placeholder="Persistent headaches, suspected mass"></textarea>
+          </label>
+          <button class="btn btn--primary" type="submit" id="btn-send">Send request to MedBridge</button>
+          <p class="msg" id="order-msg" role="status"></p>
+        </form>
+      </section>
+    </div>
+
+    <section class="card card--wide" aria-labelledby="orders-h">
+      <div class="card-head">
+        <h2 id="orders-h">Requests</h2>
+        <button type="button" class="btn btn--text" id="btn-refresh">Refresh</button>
+      </div>
+      <p class="msg" id="orders-msg" role="status"></p>
+      <div id="orders" class="table-wrap"></div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/main.js"></script>
+</body>
+</html>
