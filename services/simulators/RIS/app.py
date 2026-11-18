@@ -13,7 +13,7 @@ from typing import Optional
 import pydicom
 from pydicom.uid import generate_uid
 from pydantic import BaseModel
-
+from pynetdicom import AE, evt
 
 load_dotenv()
 
@@ -32,6 +32,7 @@ SEND_MODE = os.getenv("SEND_MODE")   # Data type -> dicom
 
 ORTHANC_AET = os.getenv("ORTHANC_AET")
 RIS_AET = os.getenv("RIS_AET")
+ORTHANC_REST = os.getenv("ORTHANC_REST")
 
 SCAN_SECONDS = 3
 
@@ -281,22 +282,6 @@ def send_mllp(
             
     return buf.strip(SB + EB + CR).decode("utf-8", "replace")
 
-
-# ---------- scan library ----------
-_lib_cache: dict = {}
-
-def case_files(case: str):
-    d = (LIBRARY / case).resolve()
-
-    if LIBRARY.resolve() not in d.parents or not d.is_dir():
-        raise HTTPException(404, "Unknown case")
-
-    return sorted(
-        p for p in d.rglob("*")
-        if p.is_file() and p.suffix.lower() == ".dcm"
-    )
-
-
 # --------------------------------
 # scan library
 
@@ -447,6 +432,65 @@ def relabel(case: str, examination_details: dict):
 
     return out, study_uid
 
+# ---------------------------------------
+# Store to Orthanc
+# We have 2 moods, according to env var SEND_MODE : rest/dicom
+
+def store_dicom(DICOM_files):
+    # Store DICOM into Orthanc using DICOM network communication protocol (C-STORE)
+    # AE (Application Entity): Identifies our application in DICOM network communication.
+    ae = AE(ae_title=RIS_AET)
+
+    # THese lines stell Orthanc that we want to create a connection
+    # That allows us to store CT & MRI
+    # CT images
+    ae.add_requested_context(
+        "1.2.840.10008.5.1.4.1.1.2"
+    )
+    # MRI images
+    ae.add_requested_context(
+        "1.2.840.10008.5.1.4.1.1.4"
+    )
+
+    # Establish a connection with Orthanc
+    assoc = ae.associate(
+        ORTHANC_HOST,
+        ORTHANC_PORT,
+        ae_title=ORTHANC_AET
+    )
+
+    if not assoc.is_established:
+        raise RuntimeError("Could not connect to Orthanc")
+
+    try:
+        for DICOM_instance in DICOM_files:
+            status = assoc.send_c_store(DICOM_instance)
+
+            if status is None or status.Status != 0x0000:
+                raise RuntimeError("DICOM C-STORE failed")
+
+    finally:
+        assoc.release()
+
+
+def store_rest(datasets):
+    # Storing DICOM to Orthanc using HTTP (REST API)
+    for DICOM_file in datasets:
+        
+        # Empty buffer to store dicom file
+        buf = io.BytesIO()
+        # DICOM_file -> is a py obj, we want to convert it into actual dicom representation
+        # buf -> is where we want to save the DICOM file
+        # write_like_original -> write using pydicom's standard 
+        DICOM_file.save_as(buf, write_like_original=False)
+
+        response = requests.post(
+            f"{ORTHANC_REST}/instances",
+            data=buf.getvalue(),
+            timeout=30
+        )
+
+        response.raise_for_status()
 
 # --------------------------------------
 # API
