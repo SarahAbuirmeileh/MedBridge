@@ -3,8 +3,6 @@ import os
 from dotenv import load_dotenv
 from pathlib import Path
 import sqlite3
-from fastapi import FastAPI, HTTPException
-from contextlib import asynccontextmanager
 import re
 import socket
 import socketserver
@@ -15,6 +13,12 @@ from pydicom.uid import generate_uid
 from pydantic import BaseModel
 from pynetdicom import AE, evt
 import time
+import threading
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from datetime import datetime, timezone
+
 
 load_dotenv()
 
@@ -25,6 +29,7 @@ MEDBRIDGE_HOST = os.getenv("MEDBRIDGE_HOST")
 MEDBRIDGE_PORT = int(os.getenv("MEDBRIDGE_PORT"))
 ORTHANC_HOST = os.getenv("ORTHANC_HOST")
 ORTHANC_PORT = int(os.getenv("ORTHANC_PORT"))
+ORTHANC_DICOM_PORT = int(os.getenv("ORTHANC_DICOM_PORT"))
 DB_PATH = os.getenv("RIS_DB")
 
 LIBRARY = Path(BASE_DIR / os.getenv("SCAN_LIBRARY"))  # one sub-folder per case, containing *.dcm
@@ -456,7 +461,7 @@ def store_dicom(DICOM_files):
     # Establish a connection with Orthanc
     assoc = ae.associate(
         ORTHANC_HOST,
-        ORTHANC_PORT,
+        ORTHANC_DICOM_PORT,
         ae_title=ORTHANC_AET
     )
 
@@ -583,31 +588,107 @@ def acquire(exam_id: int, case: str):
 # --------------------------------------
 # API
 
-# @asynccontextmanager
-# async def lifespan(_):
-#     db()
-#     srv = MllpServer(("0.0.0.0", MLLP_PORT), OrmHandler)
-#     threading.Thread(target=srv.serve_forever, daemon=True).start()
-#     print(f"RIS MLLP listener on {MLLP_PORT}")
-#     yield
-#     srv.shutdown()
-#     srv.server_close()
+# starting and stopping the application's background services safely
+# We want out sys to run these 2 simultaneously : 
+# HTTP -> revieved from frontend 
+# MLLP -> for HL7 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Thr fun define what happen during the life time of the FastAPI, 
+    # before accepting req, while running, and when the app shout down
+    
+    # Before yield -> start up
+    # after yield -> shout down
+    
+    # When system starts: 
+    # 1. make DB connection
+    # 2. MLLP for HL& recieving 
+    # 3. Background thread to keep MLLP server running 
+    
+    db()
+    # To receive HL7 from MedBridge
+    server = MllpServer(
+        ("0.0.0.0", MLLP_PORT),
+        OrmHandler
+    )
 
-# app = FastAPI(title="MedBridge RIS Simulator", lifespan=lifespan)
+    # Create background thread
+    # To make FastAPI & MLLP server run simultaneously (to not block each other)
+    thread = threading.Thread(
+        target=server.serve_forever, # Pass the fun itself to the thread
+        daemon=True
+    )
+    thread.start() 
 
-# @app.get("/exams")
-# def list_exams():
-#     data = db().execute(
-#         """
-#         SELECT * FROM exams 
-#         ORDER BY (priority='urgent') 
-#         DESC, id DESC
-#         """
-#     )
-#     rows = [dict(r) for r in data]
-#     return rows
+    try:
+        # Now start handling req.s
+        yield
+
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+        
+        
+# Tell FastAPI to use "lifespan"        
+app = FastAPI(title="RIS Simulator", lifespan=lifespan)
 
 
+class PerformReq(BaseModel):
+    case: str
+
+
+@app.get("/exams")
+def list_exams():
+    data = db().execute(
+        """
+        SELECT * FROM exams 
+        ORDER BY (priority='urgent') 
+        DESC, id DESC
+        """
+    )
+    rows = [dict(r) for r in data]
+    return rows
+
+
+@app.get("/library")
+def library(modality: Optional[str] = None):
+    if not LIBRARY.is_dir():
+        return []
+    
+    out = []
+    for d in sorted(p.name for p in LIBRARY.iterdir() if p.is_dir()):
+        info = describe_case(d)
+        if info and (not modality or info["modality"] == modality):
+            out.append(info)
+            
+    return out
+
+
+@app.post("/exams/{exam_id}/perform")
+def perform(exam_id: int, req: PerformReq):
+
+    # Simulate the acquisition in the background
+    thread = threading.Thread(
+        target=acquire,
+        args=(exam_id, req.case),
+        daemon=True
+    )
+    thread.start()
+
+    return {"ok": True}
+
+
+@app.post("/exams/{exam_id}/notify")
+def api_notify(exam_id: int):
+
+    notify_medbridge(exam_id)
+    return {"ok": True}
+
+
+@app.get("/")
+def page():
+    return FileResponse(BASE_DIR / "static" / "radiology.html")
 
 if __name__ == "__main__":
     uvicorn.run(
