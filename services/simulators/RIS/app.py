@@ -8,7 +8,12 @@ from contextlib import asynccontextmanager
 import re
 import socket
 import socketserver
-
+import requests
+from typing import Optional
+import pydicom
+from pydicom.uid import generate_uid
+from pydantic import BaseModel
+from pynetdicom import AE, evt
 
 load_dotenv()
 
@@ -27,6 +32,7 @@ SEND_MODE = os.getenv("SEND_MODE")   # Data type -> dicom
 
 ORTHANC_AET = os.getenv("ORTHANC_AET")
 RIS_AET = os.getenv("RIS_AET")
+ORTHANC_REST = os.getenv("ORTHANC_REST")
 
 SCAN_SECONDS = 3
 
@@ -276,6 +282,215 @@ def send_mllp(
             
     return buf.strip(SB + EB + CR).decode("utf-8", "replace")
 
+# --------------------------------
+# scan library
+
+# We put the summary of DICOM data
+_lib_cache: dict = {}
+
+def case_files(case: str): # case -> this imaging data (1 scan)
+    """
+    Retrieve all DICOM files for a given case.
+    """
+    # LIBRARY : The path for our dicom folder data
+    
+    # MAke the path -> absolute path
+    case_absolute_path = (LIBRARY / case).resolve()
+
+    if LIBRARY.resolve() not in case_absolute_path.parents or not case_absolute_path.is_dir():
+        # The 1st condition to make sure that the case path is in the Library not outside it
+        # 2nd: Check if the path is a directory and exits
+        raise HTTPException(404, "Unknown case")
+
+    # Return all files recursively, sorted by path
+    return sorted(
+        p for p in case_absolute_path.rglob("*")
+        if p.is_file()
+    )
+
+
+def describe_case(case: str) -> Optional[dict]:
+    # Check if it's in the cache
+    if case in _lib_cache:
+        return _lib_cache[case]
+
+    files = case_files(case)
+
+    if not files:
+        return None
+
+    # in the series we put the UID for each series
+    series, modality = set(), ""
+
+    for f in files:
+        # B. we just want to read the metadata not the whole image data
+        h = pydicom.dcmread(f, stop_before_pixels=True)
+
+        series.add(str(h.get("SeriesInstanceUID", "")))
+        modality = modality or str(h.get("Modality", ""))
+
+    _lib_cache[case] = {
+        "case": case,
+        "modality": modality,
+        "series": len(series),
+        "images": len(files)
+    }
+
+    return _lib_cache[case]
+
+
+# --------------------------------
+# the "scanner" simulator
+
+def relabel(case: str, examination_details: dict):
+    
+    # A Study represents the entire imaging examination (e.g., a brain MRI), 
+    #   a Series represents a specific group of images within that examination (e.g., T1 or T2 images).
+
+    # Generate deterministic UIDs for this examination
+    def uid(*   parts):
+        return generate_uid(
+            # *parts variable number of arguments
+            entropy_srcs=[examination_details["accession"], *parts]
+        )
+
+    # Find all DICOM files in the selected case
+    files = case_files(case)
+
+    if not files:
+        raise HTTPException(404, "No DICOM files in case")
+
+    # Prepare the new study information
+    now = now_utc()
+    study_uid = uid("study")
+
+    # All modified dicom files
+    out = []
+
+    # Map the patient's sex to valid DICOM values
+    sex = examination_details.get("sex", "")
+
+    if sex not in ("M", "F", "O"):
+        sex = ""
+
+    # Process every DICOM instance
+    for f in files:
+
+        dicom_file = pydicom.dcmread(f)
+
+        # Check that the selected case matches the requested modality
+        # If doctor requestes MRI we should send MRI
+        if examination_details.get("modality") and str(dicom_file.get("Modality", "")) != examination_details["modality"]:
+            raise HTTPException(400, "Modality mismatch")
+
+        # Patient identity
+        dicom_file.PatientID = examination_details.get("patient_id", "")
+        dicom_file.PatientName = (
+            f'{examination_details.get("family", "")}^{examination_details.get("given", "")}'
+        )
+        dicom_file.PatientBirthDate = examination_details.get("dob", "")
+        dicom_file.PatientSex = sex
+
+        # Examination identity
+        dicom_file.AccessionNumber = examination_details["accession"]
+        dicom_file.StudyDescription = examination_details.get("exam_text", "")
+        dicom_file.RequestedProcedureDescription = examination_details.get("exam_text", "")
+        dicom_file.StudyID = examination_details["accession"]
+
+        # Study date and time
+        dicom_file.StudyDate = now.strftime("%Y%m%d")
+        dicom_file.StudyTime = now.strftime("%H%M%S")
+
+        # Institution
+        dicom_file.InstitutionName = "HOSPITAL_SIM"
+
+        # Generate new DICOM UIDs
+        dicom_file.StudyInstanceUID = study_uid
+
+        dicom_file.SeriesInstanceUID = uid(
+            "series",
+            str(dicom_file.get("SeriesInstanceUID", ""))
+        )
+
+        dicom_file.SOPInstanceUID = uid(
+            "sop",
+            str(dicom_file.get("SOPInstanceUID", ""))
+        )
+
+        # Update Frame of Reference UID if present
+        if "FrameOfReferenceUID" in dicom_file:
+            dicom_file.FrameOfReferenceUID = uid(
+                "frame",
+                str(dicom_file.FrameOfReferenceUID)
+            )
+
+        # Keep the file metadata consistent with the dataset
+        if getattr(dicom_file, "file_meta", None):
+            dicom_file.file_meta.MediaStorageSOPInstanceUID = dicom_file.SOPInstanceUID
+
+        out.append(dicom_file)
+
+    return out, study_uid
+
+# ---------------------------------------
+# Store to Orthanc
+# We have 2 moods, according to env var SEND_MODE : rest/dicom
+
+def store_dicom(DICOM_files):
+    # Store DICOM into Orthanc using DICOM network communication protocol (C-STORE)
+    # AE (Application Entity): Identifies our application in DICOM network communication.
+    ae = AE(ae_title=RIS_AET)
+
+    # THese lines stell Orthanc that we want to create a connection
+    # That allows us to store CT & MRI
+    # CT images
+    ae.add_requested_context(
+        "1.2.840.10008.5.1.4.1.1.2"
+    )
+    # MRI images
+    ae.add_requested_context(
+        "1.2.840.10008.5.1.4.1.1.4"
+    )
+
+    # Establish a connection with Orthanc
+    assoc = ae.associate(
+        ORTHANC_HOST,
+        ORTHANC_PORT,
+        ae_title=ORTHANC_AET
+    )
+
+    if not assoc.is_established:
+        raise RuntimeError("Could not connect to Orthanc")
+
+    try:
+        for DICOM_instance in DICOM_files:
+            status = assoc.send_c_store(DICOM_instance)
+
+            if status is None or status.Status != 0x0000:
+                raise RuntimeError("DICOM C-STORE failed")
+
+    finally:
+        assoc.release()
+
+
+def store_rest(datasets):
+    # Storing DICOM to Orthanc using HTTP (REST API)
+    for DICOM_file in datasets:
+        
+        # Empty buffer to store dicom file
+        buf = io.BytesIO()
+        # DICOM_file -> is a py obj, we want to convert it into actual dicom representation
+        # buf -> is where we want to save the DICOM file
+        # write_like_original -> write using pydicom's standard 
+        DICOM_file.save_as(buf, write_like_original=False)
+
+        response = requests.post(
+            f"{ORTHANC_REST}/instances",
+            data=buf.getvalue(),
+            timeout=30
+        )
+
+        response.raise_for_status()
 
 # --------------------------------------
 # API
