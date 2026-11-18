@@ -246,6 +246,37 @@ class MllpServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
+# -------------------------------------
+# MLLP
+
+
+def send_mllp(
+    message: str, 
+    host: str, 
+    port: int, 
+    timeout: float = 5.0) -> str:
+    
+    # To send a response to MEdBridge and recive it's response back
+    
+    with socket.create_connection(
+        (host, port), 
+        timeout=timeout
+        ) as s:
+        
+        s.sendall(
+            SB + message.encode("utf-8") + EB + CR
+            )
+        
+        buf = b""
+        while not buf.endswith(EB + CR):
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+            
+    return buf.strip(SB + EB + CR).decode("utf-8", "replace")
+
+
 # --------------------------------------
 # API
 
