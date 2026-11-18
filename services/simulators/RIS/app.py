@@ -14,6 +14,7 @@ import pydicom
 from pydicom.uid import generate_uid
 from pydantic import BaseModel
 from pynetdicom import AE, evt
+import time
 
 load_dotenv()
 
@@ -491,6 +492,93 @@ def store_rest(datasets):
         )
 
         response.raise_for_status()
+
+# ------------------------------------
+# Notify MedBridge
+
+def status_message(examination: dict) -> str:
+    # Construct HL7 msg to tell MedBridge that the examination jas been completed
+    ts = now_utc().strftime("%Y%m%d%H%M%S")
+    sex = examination["sex"] or "U"
+    
+    return "\r".join([
+        f"MSH|^~\\&|RIS|HOSPITAL_SIM|MEDBRIDGE|MEDBRIDGE|{ts}||ORM^O01|RIS{examination['id']:06d}C|P|2.5",
+        f"PID|1||{examination['patient_id']}^^^HAPIFHIR^PI||{esc(examination['family'])}^{esc(examination['given'])}||{examination['dob']}|{sex}",
+        # ORC-1 SC = status changed, ORC-5 CM = completed (HL7 tables 0119 / 0038 - verify), ORC-3 = filler order no.
+        f"ORC|SC|{examination['placer']}|RIS{examination['id']:06d}||CM",
+        f"OBR|1|{examination['placer']}|RIS{examination['id']:06d}|{examination['exam_code']}^{esc(examination['exam_text'])}^LOCAL"
+        f"||||||||||||||{examination['accession']}",
+    ]) + "\r"
+
+
+def notify_medbridge(exam_id: int):
+    # Send the HL7 msg to MedBridge
+    con = db()
+    examination = dict(
+        con.execute(
+            "SELECT * FROM exams WHERE id=?", 
+            (exam_id,)).fetchone()
+        )
+    
+    try:
+        reply = send_mllp(status_message(examination), MEDBRIDGE_HOST, MEDBRIDGE_PORT)
+        
+        # Get the code using Regular Expression 
+        # MSA\| -> The beginning of the segment
+        # (\w+): \w -> word character, + -> nore than one element, () -> capturing group
+        m = re.search(r"MSA\|(\w+)", reply)
+        ok = bool(m) and m.group(1) == "AA"
+        
+        res = ("SENT", None) if ok else (
+            "FAILED",
+            f"MedBridge replied {m.group(1) if m else 'no MSA'}"
+        )
+        
+    except OSError as e:
+        res = ("FAILED", f"MedBridge unreachable: {e}")
+        
+    con.execute(
+                "UPDATE exams SET notify=?, notify_error=? WHERE id=?", 
+                (*res, exam_id)
+            )
+    con.commit()
+    
+
+def acquire(exam_id: int, case: str):
+    con = db()
+
+    examination = dict(
+        con.execute(
+            "SELECT * FROM exams WHERE id=?",
+            (exam_id,)
+        ).fetchone()
+    )
+
+    try:
+        time.sleep(SCAN_SECONDS)
+
+        dataset, _ = relabel(case, examination)
+
+        (store_rest if SEND_MODE == "rest" else store_dicom)(dataset)
+
+        con.execute(
+            "UPDATE exams SET status='COMPLETED', error=NULL, completed=? WHERE id=?",
+            (now_utc().isoformat(), exam_id)
+        )
+
+        con.commit()
+
+    except Exception as e:  # noqa: BLE001 - surfaced in the UI
+        con.execute(
+            "UPDATE exams SET status='FAILED', error=? WHERE id=?",
+            (str(e)[:300], exam_id)
+        )
+
+        con.commit()
+        return
+
+    if NOTIFY:
+        notify_medbridge(exam_id)
 
 # --------------------------------------
 # API
