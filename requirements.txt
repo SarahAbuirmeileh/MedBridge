@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+requests
+pydantic>=2
+pydicom>=3
+pynetdicom
+numpy
+

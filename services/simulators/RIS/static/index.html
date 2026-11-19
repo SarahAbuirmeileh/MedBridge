@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>RIS Simulator</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="app-header">
+  <div class="app-header__inner">
+    <div>
+      <h1>RIS Simulator – Radiology</h1>
+      <p>Simulated environment. Scans are stored cases relabelled with the patient and accession number of the order.</p>
+    </div>
+    <span id="conn" class="conn" data-state="connecting" role="status">Connecting</span>
+  </div>
+</header>
+
+<main class="layout">
+
+  <section class="panel" aria-labelledby="worklist-title">
+    <div class="panel__head">
+      <h2 id="worklist-title">Worklist</h2>
+      <span id="worklist-count" class="panel__meta"></span>
+    </div>
+    <div id="worklist" class="table-wrap"></div>
+  </section>
+
+  <section id="scan-section" class="panel" aria-labelledby="scan-title" hidden>
+    <div class="panel__head">
+      <h2 id="scan-title">Scan</h2>
+    </div>
+
+    <div class="scan-grid">
+      <div>
+        <h3 class="subhead">Order details</h3>
+        <dl id="detail" class="details"></dl>
+      </div>
+
+      <form id="scan-form" class="acquire" autocomplete="off">
+        <h3 class="subhead">Acquisition</h3>
+
+        <label class="field" for="case">
+          <span class="field__label">Stored case to use as the scan</span>
+          <select id="case"></select>
+        </label>
+        <p id="case-note" class="note"></p>
+
+        <div class="actions">
+          <button type="submit" id="btn-perform" class="btn btn--primary">Perform scan</button>
+          <button type="button" id="btn-notify" class="btn btn--quiet" hidden>Notify MedBridge again</button>
+        </div>
+
+        <p id="scan-msg" class="msg" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+  </section>
+
+</main>
+
+<script src="/static/main.js"></script>
+</body>
+</html>
