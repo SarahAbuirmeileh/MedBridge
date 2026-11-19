@@ -66,6 +66,9 @@ def build_orm(order: dict, patient: dict) -> str:
         # OBR-4 universal service id, OBR-18 placer field 1 (used here for the Accession Number),
         # OBR-24 diagnostic service section = modality. Verify the accession field against your target conformance.
         
+        # TQ1-9 priority (HL7 table 0485: R routine, A ASAP). Verify the codes for your conformance statement.
+        f"TQ1|1||||||||{'A' if order['priority'] == 'urgent' else 'R'}",
+        
         # Observation Request       
         f"OBR|1|{placer}||{order['exam_code']}^{esc(order['exam_text'])}^LOCAL||||||||||||||{order['accession']}"
         f"||||||{EXAMS[order['exam_code']]['modality']}",
