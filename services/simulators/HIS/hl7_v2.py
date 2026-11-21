@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from config import EXAMS
+from database import set_stage
 
 # ---------- HL7 v2 ----------
 def esc(s: str) -> str:
@@ -101,3 +102,55 @@ def ack_code(ack: str) -> str:
         if seg.startswith("MSA|"):
             return seg.split("|")[1]
     return ""
+
+
+import traceback
+from datetime import datetime
+
+
+def make_ack(msg: str, code: str = "AA", text: str = "") -> str:
+    """Build an HL7 ACK. Segments are separated by \\r, as MLLP receivers expect."""
+    segs = msg.replace("\n", "\r").split("\r")
+    msh = next((s for s in segs if s.startswith("MSH")), "")
+    f = msh.split("|")  # f[2]=sending app, f[3]=sending facility, f[9]=message control id
+
+    def get(i):
+        return f[i] if len(f) > i else ""
+
+    ts = datetime.now().strftime("%Y%m%d%H%M%S")
+    ack_msh = f"MSH|^~\\&|HIS|HOSPITAL_SIM|{get(2)}|{get(3)}|{ts}||ACK|ACK{ts}|P|2.5"
+    ack_msa = f"MSA|{code}|{get(9)}" + (f"|{text}" if text else "")
+    return "\r".join([ack_msh, ack_msa]) + "\r"
+
+
+def _field(seg: str, i: int) -> str:
+    """HL7 field i of a segment (OBR-18 -> _field(obr, 18))."""
+    parts = seg.split("|")
+    return parts[i] if len(parts) > i else ""
+
+
+def process_oru(msg: str) -> str:
+    try:
+        print("---- ORU received ----\n" + msg.replace("\r", "\n"))
+        segs = msg.replace("\n", "\r").split("\r")
+
+        # accession: OBR-18 in your ORM; I have not seen build_oru, so check it puts it in the same place
+        obr = next((s for s in segs if s.startswith("OBR")), "")
+        accession = _field(obr, 18).split("^")[0]
+
+        # tumor volume: first OBX whose value (OBX-5) is a number
+        volume = None
+        for s in segs:
+            if s.startswith("OBX"):
+                try:
+                    volume = float(_field(s, 5).split("^")[0])
+                    break
+                except ValueError:
+                    continue
+
+        if not accession or not set_stage(accession, "READY", volume_ml=volume):
+            return make_ack(msg, "AE", f"unknown accession '{accession}'")
+        return make_ack(msg, "AA")
+    except Exception as e:
+        traceback.print_exc()
+        return make_ack(msg, "AE", str(e)[:80])

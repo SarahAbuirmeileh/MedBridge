@@ -47,3 +47,4 @@ MAX_ATTEMPTS = int(os.getenv("MAX_ATTEMPTS"))
 PENDING_TIMEOUT_S = int(os.getenv("PENDING_TIMEOUT_S"))
 
 STRICT_PATIENT_CHECK = os.getenv("STRICT_PATIENT_CHECK") == "1"
+HIS_URL = "http://localhost:8001" 

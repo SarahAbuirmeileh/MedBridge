@@ -34,6 +34,18 @@ const STATUS_LABEL = { ACCEPTED: "Accepted", QUEUED: "Queued", REJECTED: "Reject
 const STATUS_KIND = { ACCEPTED: "ok", QUEUED: "warn", REJECTED: "bad" };
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 
+/* Workflow progress (after the RIS accepted the order) */
+
+const STAGES = ["ORDERED", "SCANNED", "AI_RUNNING", "READY"];
+const STAGE_LABEL = {
+  ORDERED: "Waiting for scan",
+  SCANNED: "Scan received",
+  AI_RUNNING: "AI segmentation running",
+  READY: "Results ready",
+  FAILED: "Processing failed",
+};
+
+let ohifUrl = "";
 let selected = null;
 
 /* Selected patient */
@@ -73,6 +85,51 @@ function priorityCell(priority) {
   }));
 }
 
+/** Four-step tracker: ORDERED > SCANNED > AI_RUNNING > READY (FAILED marks the step that broke). */
+function progressCell(o) {
+  if (o.status !== "ACCEPTED") return el("td");   // not at the RIS yet, nothing to track
+  const stage = o.stage || "ORDERED";
+  const failed = stage === "FAILED";
+  const idx = failed ? STAGES.indexOf(o.failed_at || "AI_RUNNING") : STAGES.indexOf(stage);
+
+  const steps = el("ol", {
+    className: "stepper",
+    attrs: { "aria-label": `Progress: ${STAGE_LABEL[stage] ?? stage}` },
+  }, ...STAGES.map((s, i) => el("li", {
+    className: [
+      i < idx || (i === idx && stage === "READY") ? "done" : "",
+      i === idx && !failed && stage !== "READY" ? "current" : "",
+      i === idx && failed ? "failed" : "",
+    ].join(" ").trim(),
+    attrs: { title: STAGE_LABEL[s] },
+  })));
+
+  const cell = el("td", {}, steps, el("span", {
+    className: `status-detail${failed ? " status-detail--bad" : ""}`,
+    text: STAGE_LABEL[stage] ?? stage,
+  }));
+  if (o.result_volume_ml != null)
+    cell.append(el("span", { className: "status-detail", text: `Tumor volume ${o.result_volume_ml.toFixed(2)} mL` }));
+  return cell;
+}
+
+/** Direct link into OHIF for this study. Shows up as soon as the scan is in Orthanc. */
+function imagesCell(o) {
+  const cell = el("td");
+  if (o.status !== "ACCEPTED" || !o.study_uid || !ohifUrl) return cell;
+  const ready = o.stage === "READY";
+  cell.append(el("a", {
+    className: "btn btn--text",
+    text: ready ? "Open images + segmentation" : "View images",
+    attrs: {
+      href: `${ohifUrl}?StudyInstanceUIDs=${encodeURIComponent(o.study_uid)}`,
+      target: "_blank", rel: "noopener noreferrer",
+      "aria-label": `${ready ? "Open images and segmentation" : "View images"} for ${o.accession}`,
+    },
+  }));
+  return cell;
+}
+
 async function resend(o) {
   try { await api.resendOrder(o.id); }
   catch (err) { setMessage($("orders-msg"), `Could not resend ${o.accession}: ${err.message}`, "bad"); return; }
@@ -98,9 +155,9 @@ function renderOrders(list) {
     }
     return el("tr", {},
       td(o.accession, "num"), td(o.patient_name), td(o.exam_text),
-      priorityCell(o.priority), statusCell(o), action);
+      priorityCell(o.priority), statusCell(o), progressCell(o), imagesCell(o), action);
   });
-  const heads = ["Accession", "Patient", "Exam", "Priority", "Status", ""];
+  const heads = ["Accession", "Patient", "Exam", "Priority", "Status", "Progress", "Images", ""];
   box.append(el("table", {},
     el("thead", {}, el("tr", {}, ...heads.map((h) =>
       el("th", { text: h, attrs: h ? { scope: "col" } : { "aria-label": "Actions" } })))),
@@ -124,6 +181,14 @@ async function loadExams() {
     $("exam").replaceChildren();
     setMessage($("orders-msg"), `Could not load exam list: ${err.message}`, "bad");
   }
+}
+
+/** The OHIF base URL comes from the backend. Load it before the first table render so links appear immediately. */
+async function loadConfig() {
+  try {
+    const c = await (await fetch("/config")).json();
+    ohifUrl = c.ohif_viewer_url || "";
+  } catch { /* no config: the table still works, just without viewer links */ }
 }
 
 /* Init */
@@ -154,7 +219,10 @@ export function initOrders() {
     }
   });
 
-  return Promise.all([loadExams(), loadOrders()]);
+  // Poll so the doctor sees the stage move without refreshing.
+  setInterval(() => { if (!document.hidden) loadOrders(); }, 5000);
+
+  return Promise.all([loadExams(), loadConfig().then(loadOrders)]);
 }
 
 
