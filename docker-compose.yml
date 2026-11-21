@@ -1,7 +1,6 @@
 services:
-
   orthanc:
-    image: orthancteam/orthanc:latest
+    image: orthancteam/orthanc:26.4.2   # pinned from your example; verify the tag exists
     container_name: medbridge-orthanc
     restart: unless-stopped
     ports:
@@ -10,6 +9,14 @@ services:
     volumes:
       - orthanc-storage:/var/lib/orthanc/db
     environment:
+      DICOM_WEB_PLUGIN_ENABLED: "true"
+      OHIF_PLUGIN_ENABLED: "true"
+      ORTHANC__OHIF: |
+        {
+          "DataSource": "dicom-web"
+        }
+      ORTHANC__ORTHANC_EXPLORER_2__UI_OPTIONS__ENABLE_OPEN_IN_OHIF_VIEWER_3: "true"
+      ORTHANC__ORTHANC_EXPLORER_2__UI_OPTIONS__OHIF_VIEWER_3_PUBLIC_ROOT: "http://localhost:8042/ohif/"
       ORTHANC_JSON: |
         {
           "Name": "MedBridge Orthanc",
@@ -19,6 +26,7 @@ services:
             "${ORTHANC_USERNAME}": "${ORTHANC_PASSWORD}"
           }
         }
+      VERBOSE_STARTUP: "true"
 
   hapi-fhir:
     image: hapiproject/hapi:latest
@@ -27,13 +35,14 @@ services:
     ports:
       - "${HAPI_FHIR_PORT}:8080"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://hapi-db:5432/${POSTGRES_DB}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
       SPRING_DATASOURCE_DRIVER_CLASS_NAME: org.postgresql.Driver
       HIBERNATE_DIALECT: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgresDialect
     depends_on:
-      - hapi-db
+      hapi-db:
+        condition: service_healthy
 
   hapi-db:
     image: postgres:16-alpine
@@ -43,6 +52,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     volumes:
       - hapi-fhir-storage:/var/lib/postgresql/data
 
