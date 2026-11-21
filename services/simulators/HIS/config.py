@@ -17,6 +17,8 @@ HIS_DB = os.getenv("HIS_DB", "his.sqlite3")
 MEDBRIDGE_HOST = os.getenv("MEDBRIDGE_HOST")
 MEDBRIDGE_PORT = int(os.getenv("MEDBRIDGE_PORT"))
 
+ORU_PORT = 2577 
+
 # Local exam codes. 
 EXAMS = {
     "BRAIN-MR": {"text": "MRI Brain", "modality": "MR"},
