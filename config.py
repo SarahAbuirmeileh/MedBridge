@@ -13,6 +13,8 @@ RIS_PORT = int(os.getenv("RIS_PORT"))
 ORU_HOST = os.getenv("ORU_HOST")
 ORU_PORT = int(os.getenv("ORU_PORT"))
 
+HOST = os.getenv("HOST")
+
 # FHIR
 FHIR_BASE = os.getenv("FHIR_BASE").rstrip("/")
 
