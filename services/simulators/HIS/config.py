@@ -18,6 +18,9 @@ MEDBRIDGE_HOST = os.getenv("MEDBRIDGE_HOST")
 MEDBRIDGE_PORT = int(os.getenv("MEDBRIDGE_PORT"))
 
 ORU_PORT = 2577 
+# Full OHIF viewer URL; the study UID is appended as ?StudyInstanceUIDs=...
+OHIF_VIEWER_URL = os.getenv("OHIF_VIEWER_URL")
+HIS_URL = os.getenv("HIS_URL")
 
 # Local exam codes. 
 EXAMS = {

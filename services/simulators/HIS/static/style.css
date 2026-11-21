@@ -246,3 +246,13 @@ td .btn--text { padding-left: 0; text-align: left; }
     --bad: #ff9a90;  --bad-soft: #3a1815;
   }
 }
+
+
+.stepper { display:flex; gap:4px; list-style:none; margin:0 0 4px; padding:0; }
+.stepper li { width:28px; height:6px; border-radius:3px; background:var(--border, #ccc); }
+.stepper li.done { background:var(--ok, #2e7d32); }
+.stepper li.current { background:var(--accent, #1565c0); animation:pulse 1.2s ease-in-out infinite; }
+.stepper li.failed { background:var(--bad, #c62828); }
+.status-detail--bad { color:var(--bad, #c62828); }
+@keyframes pulse { 50% { opacity:.4; } }
+@media (prefers-reduced-motion: reduce) { .stepper li.current { animation:none; } }

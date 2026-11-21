@@ -119,6 +119,7 @@ def reconcile():
                    (key, study["study_uid"], study["accession"], time.time()))
         
         print(f"[match] accession {study['accession']} -> ImagingStudy/{iid}, job {key}")
+        notify_his(study["accession"], "SCANNED", study["study_uid"])
 
 
 def run_jobs():
@@ -168,6 +169,7 @@ def process_job(job):
 
     # step 1: AI, then the DICOM-SEG goes back into the same study in Orthanc (OHIF finds it there)
     if "ai" not in data:
+        notify_his(job["accession"], "AI_RUNNING")
         # Returns DICOM-SEG file encoded in Base64
         segmented = ai.segment(orthanc.archive(study["orthanc_id"]))
         seg_id = None
@@ -281,3 +283,13 @@ def loop():
     while True:
         tick()
         time.sleep(config.POLL_SECONDS)
+
+
+def notify_his(accession: str, stage: str, study_uid: str = ""):
+    """Best-effort progress push to the HIS. A failure here must never stop the pipeline."""
+    try:
+        requests.post(f"{config.HIS_URL}/internal/order-status",
+                      json={"accession": accession, "stage": stage, "study_uid": study_uid or None},
+                      timeout=3)
+    except requests.RequestException as e:
+        print(f"[his] status '{stage}' not delivered ({e.__class__.__name__})")
