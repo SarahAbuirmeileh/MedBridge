@@ -198,7 +198,8 @@
       const list = await api(`/library?modality=${encodeURIComponent(e.modality)}`);
       if (ticket !== state.caseTicket) return;
       ui.select.replaceChildren(
-        ...list.map((c) => el("option", { value: c.case }, `${c.case} · ${c.images} images, ${c.series} series`)),
+        ...list.map((c) => el("option", { value: c.case },
+  `${c.case} · ${c.series} series (${(c.series_names || []).join(", ")}) · ${c.images} images`)),
       );
       ui.note.textContent = list.length
         ? `Only ${e.modality} cases are listed, because the exam is ${e.modality}.`

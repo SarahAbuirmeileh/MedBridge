@@ -8,99 +8,70 @@ from config import NOTIFY, SCAN_SECONDS, SEND_MODE
 from database import db
 from notifier import notify_medbridge
 from orthanc import store_dicom, store_rest
-from scan_library import case_files
+from scan_library import case_series
 from utils import now_utc
 
 # --------------------------------
 # the "scanner" simulator
 
 def relabel(case: str, examination_details: dict):
-    
-    # A Study represents the entire imaging examination (e.g., a brain MRI), 
-    #   a Series represents a specific group of images within that examination (e.g., T1 or T2 images).
+    accession = examination_details["accession"]
 
-    # Generate deterministic UIDs for this examination
     def uid(*parts):
-        return generate_uid(
-            # *parts variable number of arguments
-            entropy_srcs=[examination_details["accession"], *parts]
-        )
+        # joined into one string so ("a","bc") and ("ab","c") can never give the same UID
+        return generate_uid(entropy_srcs=["|".join([accession, *parts])])
 
-    # Find all DICOM files in the selected case
-    files = case_files(case)
-
-    if not files:
+    series_map = case_series(case)
+    if not series_map:
         raise HTTPException(404, "No DICOM files in case")
 
-    # Prepare the new study information
     now = now_utc()
     study_uid = uid("study")
+    frame_uid = uid("frame")   # one shared frame of reference (see note 2)
 
-    # All modified dicom files
-    out = []
-
-    # Map the patient's sex to valid DICOM values
     sex = examination_details.get("sex", "")
-
     if sex not in ("M", "F", "O"):
         sex = ""
 
-    # Process every DICOM instance
-    for f in files:
+    out = []
+    for series_number, (series_name, files) in enumerate(series_map.items(), start=1):
+        series_uid = uid("series", series_name)
 
-        dicom_file = pydicom.dcmread(f)
+        for f in files:
+            ds = pydicom.dcmread(f)
 
-        # Check that the selected case matches the requested modality
-        # If doctor requestes MRI we should send MRI
-        if examination_details.get("modality") and str(dicom_file.get("Modality", "")) != examination_details["modality"]:
-            raise HTTPException(400, "Modality mismatch")
+            if examination_details.get("modality") and str(ds.get("Modality", "")) != examination_details["modality"]:
+                raise HTTPException(400, f"Modality mismatch in series {series_name}")
 
-        # Patient identity
-        dicom_file.PatientID = examination_details.get("patient_id", "")
-        dicom_file.PatientName = (
-            f'{examination_details.get("family", "")}^{examination_details.get("given", "")}'
-        )
-        dicom_file.PatientBirthDate = examination_details.get("dob", "")
-        dicom_file.PatientSex = sex
+            # Patient identity
+            ds.PatientID = examination_details.get("patient_id", "")
+            ds.PatientName = f'{examination_details.get("family", "")}^{examination_details.get("given", "")}'
+            ds.PatientBirthDate = examination_details.get("dob", "")
+            ds.PatientSex = sex
 
-        # Examination identity
-        dicom_file.AccessionNumber = examination_details["accession"]
-        dicom_file.StudyDescription = examination_details.get("exam_text", "")
-        dicom_file.RequestedProcedureDescription = examination_details.get("exam_text", "")
-        dicom_file.StudyID = examination_details["accession"]
+            # Examination identity (identical in all series)
+            ds.AccessionNumber = accession
+            ds.StudyID = accession
+            ds.StudyDescription = examination_details.get("exam_text", "")
+            ds.RequestedProcedureDescription = examination_details.get("exam_text", "")
+            ds.StudyDate = now.strftime("%Y%m%d")
+            ds.StudyTime = now.strftime("%H%M%S")
+            ds.InstitutionName = "HOSPITAL_SIM"
 
-        # Study date and time
-        dicom_file.StudyDate = now.strftime("%Y%m%d")
-        dicom_file.StudyTime = now.strftime("%H%M%S")
+            # Study / series / instance identity
+            ds.StudyInstanceUID = study_uid
+            ds.SeriesInstanceUID = series_uid
+            ds.SeriesDescription = series_name
+            ds.SeriesNumber = series_number
+            ds.SOPInstanceUID = uid("sop", series_name, f.name, str(ds.get("SOPInstanceUID", "")))
 
-        # Institution
-        dicom_file.InstitutionName = "HOSPITAL_SIM"
+            if "FrameOfReferenceUID" in ds:
+                ds.FrameOfReferenceUID = frame_uid
 
-        # Generate new DICOM UIDs
-        dicom_file.StudyInstanceUID = study_uid
+            if getattr(ds, "file_meta", None):
+                ds.file_meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
 
-        dicom_file.SeriesInstanceUID = uid(
-            "series",
-            str(dicom_file.get("SeriesInstanceUID", ""))
-        )
-
-        dicom_file.SOPInstanceUID = uid(
-            "sop",
-            str(dicom_file.get("SOPInstanceUID", ""))
-        )
-
-        # Update Frame of Reference UID if present
-        if "FrameOfReferenceUID" in dicom_file:
-            dicom_file.FrameOfReferenceUID = uid(
-                "frame",
-                str(dicom_file.FrameOfReferenceUID)
-            )
-
-        # Keep the file metadata consistent with the dataset
-        if getattr(dicom_file, "file_meta", None):
-            dicom_file.file_meta.MediaStorageSOPInstanceUID = dicom_file.SOPInstanceUID
-
-        out.append(dicom_file)
+            out.append(ds)
 
     return out, study_uid
 
