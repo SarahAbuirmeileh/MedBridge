@@ -16,7 +16,8 @@ ORTHANC_PORT = int(os.getenv("ORTHANC_PORT"))
 ORTHANC_DICOM_PORT = int(os.getenv("ORTHANC_DICOM_PORT"))
 DB_PATH = os.getenv("RIS_DB")
 
-LIBRARY = Path(BASE_DIR / os.getenv("SCAN_LIBRARY"))  # one sub-folder per case, containing *.dcm
+LIB_BASE_DIR = Path(__file__).resolve().parent
+LIBRARY = Path(LIB_BASE_DIR / os.getenv("SCAN_LIBRARY"))  # one sub-folder per case, containing *.dcm
 NOTIFY = os.getenv("NOTIFY_MEDBRIDGE") == "1"
 SEND_MODE = os.getenv("SEND_MODE")   # Data type -> dicom
 
