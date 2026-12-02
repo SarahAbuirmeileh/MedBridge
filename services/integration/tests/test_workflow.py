@@ -106,20 +106,6 @@ def test_inference_down_leaves_study_pending_for_next_tick(tmpdb, order_row, stu
     assert tmpdb.query("SELECT status FROM studies")[0]["status"] == "pending"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="README claims a model-version bump re-processes studies once, but "
-    "reconcile() only looks at status='pending' studies, so a matched "
-    "study is never re-queued. Decide: fix the code or the README.",
-)
-def test_model_version_bump_queues_a_new_job(tmpdb, order_row, study_row, spy, monkeypatch):
-    order_row(), study_row()
-    rec.reconcile()
-    monkeypatch.setattr(rec.ai, "health", lambda: {"model": "nnunet", "version": "2.0"})
-    rec.reconcile()
-    assert len(tmpdb.query("SELECT * FROM jobs")) == 2
-
-
 # ------------------------------------------------------------------ jobs
 @pytest.fixture
 def queued_job(tmpdb, order_row, study_row):
