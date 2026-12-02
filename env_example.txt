@@ -1,0 +1,98 @@
+
+# ----------------------------------
+# General
+# ----------------------------------
+
+HOST=
+
+# ----------------------------------
+# Orthanc
+# ----------------------------------
+ 
+ORTHANC_USERNAME=
+ORTHANC_PASSWORD=
+ORTHANC_HOST=
+ORTHANC_PORT=
+ORTHANC_DICOM_PORT=
+ORTHANC_URL=
+ORTHANC_REST=
+ORTHANC_AET=
+
+# ----------------------------------
+# HAPI FHIR
+# ----------------------------------
+
+HAPI_PORT=
+HAPI_FHIR_PORT=
+FHIR_BASE=
+
+# ----------------------------------
+# PostgreSQL
+# ----------------------------------
+
+POSTGRES_DB=
+POSTGRES_USER=
+POSTGRES_PASSWORD=
+POSTGRES_HOST=
+POSTGRES_PORT=
+
+# ----------------------------------
+# HIS
+# ----------------------------------
+
+HIS_DB=
+
+# ----------------------------------
+# MedBridge
+# ----------------------------------
+
+MEDBRIDGE_HOST=
+MEDBRIDGE_PORT=
+MLLP_PORT=
+
+MEDBRIDGE_DB=
+# If we want to use "Threshold model" : loca;host/8000
+INFERENCE_URL=
+
+# ----------------------------------
+# RIS
+# ----------------------------------
+
+RIS_HOST=
+RIS_PORT=
+RIS_MLLP_PORT=
+RIS_DB=
+
+RIS_AET=
+
+SCAN_LIBRARY=
+NOTIFY_MEDBRIDGE=
+SEND_MODE=
+
+# ----------------------------------
+# ORU
+# ----------------------------------
+
+ORU_HOST=
+ORU_PORT=
+
+# ----------------------------------
+# Processing configuration
+# ----------------------------------
+
+POLL_SECONDS=
+MAX_ATTEMPTS=
+PENDING_TIMEOUT_S=
+STRICT_PATIENT_CHECK=
+PATIENT_ID_SYSTEM=
+
+
+OHIF_VIEWER_URL=
+HIS_URL=
+
+
+# ---------------------------------------
+# AI
+# ---------------------------------------
+
+INFERENCE_TIMEOUT_S=
