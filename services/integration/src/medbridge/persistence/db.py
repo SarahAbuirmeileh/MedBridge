@@ -1,9 +1,10 @@
 """SQLite state (stand-in for the PostgreSQL in the plan). One short-lived connection per call, one lock."""
+
 import sqlite3
 import threading
 from contextlib import contextmanager
 
-import config
+from medbridge import config
 
 _lock = threading.Lock()
 
@@ -58,10 +59,10 @@ CREATE TABLE IF NOT EXISTS kv(
 
 @contextmanager
 def _conn():
-    # we have multi-thread each for it's usage: 
-    # receive HL7, receive DICOM study from orthanc 
+    # we have multi-thread each for it's usage:
+    # receive HL7, receive DICOM study from orthanc
     with _lock:
-        # So put a lock to prevent threads from accessing the DB at the same time   
+        # So put a lock to prevent threads from accessing the DB at the same time
         c = sqlite3.connect(config.DB_PATH, timeout=30)
         c.row_factory = sqlite3.Row
         try:
@@ -86,7 +87,7 @@ def query(sql, args=()):
 def execute(sql, args=()):
     # To modify data
     with _conn() as c:
-        # Return the # of raws affected by the operation (INSERT, UPDATE, DELETE)   
+        # Return the # of raws affected by the operation (INSERT, UPDATE, DELETE)
         return c.execute(sql, args).rowcount
 
 
@@ -96,5 +97,6 @@ def kv_get(key, default=None):
 
 
 def kv_set(key, value):
-    execute("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, str(value)))
+    execute(
+        "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value))
+    )

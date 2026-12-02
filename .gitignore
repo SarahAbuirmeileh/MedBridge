@@ -1,3 +1,10 @@
 *.env
 __pycache__/
 scan_library/
+# local state
+.env
+*.db
+orthanc-data/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
