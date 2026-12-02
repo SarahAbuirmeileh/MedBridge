@@ -9,3 +9,4 @@ orthanc-data/
 .ruff_cache/
 *.egg-info/
 .venv/
+*.sqlite3
