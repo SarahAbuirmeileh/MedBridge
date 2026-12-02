@@ -5,7 +5,7 @@ sudo docker run -d \
   -p 8042:8042 \
   -p 4242:4242 \
   -e ORTHANC_USERNAME=orthanc \
-  -e ORTHANC_PASSWORD=MedBridge2026! \
+  -e ORTHANC_PASSWORD=<set-your-own-password> \
   -v "$(pwd)/orthanc-data:/var/lib/orthanc/db" \
   orthancteam/orthanc
   ```
