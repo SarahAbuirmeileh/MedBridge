@@ -12,11 +12,13 @@ on:
     branches: [main]
     paths:
       - "services/inference/**"
+      - "requirements.txt"                     
       - ".github/workflows/inference-image.yml"
     tags: ["inference-v*"]
   pull_request:
     paths:
       - "services/inference/**"
+      - "requirements.txt"                     
   workflow_dispatch:
     inputs:
       deploy_to_modal:
@@ -76,11 +78,15 @@ jobs:
       - name: Build (local, for smoke test)
         uses: docker/build-push-action@v6
         with:
-          context: services/inference
+          context: .                                 
+          file: services/inference/Dockerfile        
           load: true
           tags: medbridge-inference:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # If your Dockerfile has no default for NNUNET_VERSION, add:
+          # build-args: |
+          #   NNUNET_VERSION=<version used for training>
 
       - name: Smoke test /health
         run: |
@@ -97,12 +103,14 @@ jobs:
         id: push
         uses: docker/build-push-action@v6
         with:
-          context: services/inference
+          context: .                                 
+          file: services/inference/Dockerfile        
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # Same build-args block here if you add it above (the two steps must match for cache hits).
 
       # Signed provenance: anyone can verify this image was built by this repo's workflow.
       - name: Attest build provenance
