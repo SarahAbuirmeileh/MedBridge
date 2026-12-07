@@ -1,24 +1,25 @@
 name: inference-image
 
 # Build the inference image, publish it to GHCR, and (on a release tag) deploy it to Modal.
+# Build context is the repo root, so the root requirements.txt is available to the Dockerfile.
 #
-#   pull request touching services/inference  -> build + smoke test, nothing published
-#   push to main touching services/inference -> publish :latest and :sha-xxxxxxx
-#   push tag  inference-v1.2.0               -> publish :1.2.0, then deploy to Modal
-#   manual run (Actions tab)                  -> publish; tick the box to also deploy
+#   pull request touching services/inference or requirements.txt  -> build + smoke test, nothing published
+#   push to main touching services/inference or requirements.txt  -> publish :latest and :sha-xxxxxxx
+#   push tag  inference-v1.2.0                                    -> publish :1.2.0, then deploy to Modal
+#   manual run (Actions tab)                                      -> publish; tick the box to also deploy
 
 on:
   push:
     branches: [main]
     paths:
       - "services/inference/**"
-      - "requirements.txt"                     
+      - "requirements.txt"
       - ".github/workflows/inference-image.yml"
     tags: ["inference-v*"]
   pull_request:
     paths:
       - "services/inference/**"
-      - "requirements.txt"                     
+      - "requirements.txt"
   workflow_dispatch:
     inputs:
       deploy_to_modal:
@@ -78,15 +79,12 @@ jobs:
       - name: Build (local, for smoke test)
         uses: docker/build-push-action@v6
         with:
-          context: .                                 
-          file: services/inference/Dockerfile        
+          context: .
+          file: services/inference/Dockerfile
           load: true
           tags: medbridge-inference:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          # If your Dockerfile has no default for NNUNET_VERSION, add:
-          # build-args: |
-          #   NNUNET_VERSION=<version used for training>
 
       - name: Smoke test /health
         run: |
@@ -103,14 +101,13 @@ jobs:
         id: push
         uses: docker/build-push-action@v6
         with:
-          context: .                                 
-          file: services/inference/Dockerfile        
+          context: .
+          file: services/inference/Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          # Same build-args block here if you add it above (the two steps must match for cache hits).
 
       # Signed provenance: anyone can verify this image was built by this repo's workflow.
       - name: Attest build provenance
