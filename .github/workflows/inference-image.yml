@@ -1,7 +1,8 @@
 name: inference-image
 
 # Build the inference image, publish it to GHCR, and (on a release tag) deploy it to Modal.
-# Build context is the repo root, so the root requirements.txt is available to the Dockerfile.
+# The build context is a staged folder (build-ctx/) holding services/inference/* plus the root
+# requirements.txt, so the Dockerfile's COPY paths are relative to that folder.
 #
 #   pull request touching services/inference or requirements.txt  -> build + smoke test, nothing published
 #   push to main touching services/inference or requirements.txt  -> publish :latest and :sha-xxxxxxx
@@ -49,6 +50,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      # Stage the build context: inference sources first, then the root requirements.txt on top.
+      - name: Stage build context
+        run: |
+          mkdir build-ctx
+          cp -a services/inference/. build-ctx/
+          cp requirements.txt build-ctx/requirements.txt
+          ls -la build-ctx
+
       # GHCR requires a lowercase name; github.repository here is "SarahAbuirmeileh/MedBridge".
       - name: Compute lowercase image name
         id: ref
@@ -79,8 +88,8 @@ jobs:
       - name: Build (local, for smoke test)
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: services/inference/Dockerfile
+          context: build-ctx
+          file: build-ctx/Dockerfile
           load: true
           tags: medbridge-inference:ci
           cache-from: type=gha
@@ -101,8 +110,8 @@ jobs:
         id: push
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: services/inference/Dockerfile
+          context: build-ctx
+          file: build-ctx/Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
