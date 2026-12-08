@@ -48,6 +48,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: medbridge-inference
+  NNUNET_VERSION: "2.8.1" # replace with the nnU-Net version used for training
 
 jobs:
   build:
@@ -119,6 +120,8 @@ jobs:
           file: build-ctx/Dockerfile
           load: true
           tags: medbridge-inference:ci
+          build-args: |
+            NNUNET_VERSION=${{ env.NNUNET_VERSION }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -146,6 +149,8 @@ jobs:
           push: ${{ steps.publish.outputs.enabled == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            NNUNET_VERSION=${{ env.NNUNET_VERSION }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
