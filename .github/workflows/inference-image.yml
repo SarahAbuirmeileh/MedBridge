@@ -48,7 +48,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: medbridge-inference
-  NNUNET_VERSION: "2.8.1" # replace with the nnU-Net version used for training
+  NNUNET_VERSION: "2.8.1"
 
 jobs:
   build:
@@ -56,7 +56,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-      attestations: write
+      attestations: write 
       id-token: write
     outputs:
       image: ${{ steps.ref.outputs.image }}
