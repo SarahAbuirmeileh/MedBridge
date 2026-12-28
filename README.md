@@ -10,52 +10,152 @@
 
 ---
 
-## The problem
+## A. Why MedBridge?
 
-A tumor-segmentation model with a good Dice score is not yet a tool a hospital can use. In a hospital, nobody uploads a file to a notebook. A physician places an order in the HIS. The radiology system schedules it. The scanner pushes images to the PACS, sometimes before the order has finished arriving and sometimes hours after. Any AI result has to find the right order, be filed in the right record, and reach the people who ordered it through the interfaces those systems already speak: **HL7 v2**, **DICOM** and **FHIR**.
+![Why MedBridge](./assets/why_MedBridge.png)
+**An accurate AI model is only one piece of the puzzle. Getting its results into the hospital workflow is the real challenge.**
 
-So the hard problem is not only to build an AI model. It is to combine the model with the existing hospital workflow: matching orders to images that arrive in any order, surviving a service that is down, never processing a study twice, and returning the result in the formats the other systems expect.
+Consider what happens when a physician orders a brain MRI:
 
-MedBridge is a working, tested reference for that integration layer. A new imaging order triggers an AI tumor segmentation, and the result flows back as a **DICOM-SEG**, **FHIR resources** and an **HL7 ORU** message, with an **OHIF** viewer on top of the same PACS.
+1. **The order is placed** in the Hospital Information System (HIS).
+2. **The scan is performed** and images are sent to the Picture Archiving and Communication System (PACS).
+3. **The AI model analyzes the images** and generates a tumor segmentation.
+4. **The results return to the hospital** and must be linked to the correct patient and imaging study, stored in the medical record, and made available to clinicians.
 
-## What it does
+**Sounds straightforward?**
+In reality, these events don't always happen in order. Images may arrive before their orders, services may become temporarily unavailable, and the same study may be received more than once. Every system also speaks a different language: **HL7 v2, DICOM, and FHIR**.
+
+**This is the gap MedBridge addresses.**
+MedBridge is a working, tested medical imaging interoperability platform that connects hospital systems with AI services. It orchestrates the complete workflow, from imaging orders to AI-generated results, handling message exchange, study matching, retries, and duplicate prevention along the way.
+
+**The result?**
+ A tumor segmentation delivered back into the clinical workflow as **DICOM-SEG**, structured **FHIR resources**, and an **HL7 ORU** message, with results accessible through an **OHIF** viewer connected to the same PACS.
+
+## B. What it does
 
 ```mermaid
-flowchart LR
+flowchart LR 
+    HIS[HIS simulator] -- "Patient" --> FHIR[(HAPI FHIR)]
     HIS -- "HL7 ORM (NW)" --> MB[MedBridge<br/>MLLP :2575 + worker]
-    MB -- "FHIR ServiceRequest" --> FHIR[(HAPI FHIR)]
-    MB -- "forward ORM" --> RIS
+    MB -- "FHIR ServiceRequest" --> FHIR
+    MB -- "forward ORM" --> RIS[RIS simulator]
     RIS -- "ORM (SC) status" --> MB
     RIS -- "DICOM" --> ORT[(Orthanc)]
-    MB -- "poll /changes: StableStudy" --> ORT
     MB -- "study zip" --> AI[Inference service]
     AI -- "DICOM-SEG, volume" --> MB
     MB -- "SEG back into study" --> ORT
     MB -- "Observation, DiagnosticReport, Provenance" --> FHIR
+    MB -. "progress updates" .-> HIS
     MB -- "HL7 ORU (tumor volume)" --> HIS
     ORT --- OHIF
+    HIS --- HISDB[(HIS SQLite)]
+    RIS --- RISDB[(RIS SQLite)]
+    MB --- MBDB[(MedBridge SQLite<br/>jobs)]
+    
 ```
+![MedBridge Workflow](./assets/MedBridge-Flowchart.png)
 
-1. A doctor creates an imaging request in the **HIS simulator**. It leaves as an HL7 v2 `ORM^O01` (new order).
-2. **MedBridge** validates the message, writes a FHIR `ServiceRequest` to HAPI FHIR, forwards the order to the **RIS simulator**, and returns an `ACK`.
-3. The RIS acquires a scan (four MRI series: T1, T1ce, T2, FLAIR) and sends it to **Orthanc** over DICOM.
-4. MedBridge sees the stable study in Orthanc and matches it to the order by **Accession Number**, whichever arrived first.
-5. The study goes to the **inference service**, which returns a DICOM-SEG, a tumor volume and model information.
-6. MedBridge stores the SEG back in the study, writes the FHIR result resources, and sends an `ORU` with the tumor volume to the HIS.
-7. The doctor opens the study and its segmentation in **OHIF**.
+<!-- FHIR --- PG[(PostgreSQL)] -->
 
-## Components
+1. A doctor selects or creates a patient in the **HIS simulator** and requests an imaging exam. The request leaves as an HL7 v2 `ORM^O01` (new order).
+2. **MedBridge** validates the message, writes a FHIR `ServiceRequest` to HAPI FHIR, forwards the order to the **RIS simulator** and returns an `ACK`.
+3. The RIS acquires a scan (T1, T1ce, T2, FLAIR), sends it to **Orthanc** over DICOM and reports status changes to MedBridge with `ORM` (SC), the MedBridge notifies HIS that the scan is acquired.
+4. MedBridge detects the stable study and matches it to the order by **Accession Number**, whichever arrived first.
+5. The **inference service** (nnU-Net) returns a DICOM-SEG, a tumor volume and model information.
+6. MedBridge stores the SEG in the study (in Orthanc), writes the FHIR result resources and sends the volume & SEG to the HIS in an `ORU`.
+7. The doctor opens the study and segmentation in **OHIF**.
+
+### Where state lives
+
+| Store | Holds |
+|---|---|
+| MedBridge SQLite (`MEDBRIDGE_DB`) | Orders, the job queue with per-step progress, and the Orthanc `/changes` cursor. Retries resume from here after a restart. |
+| HIS SQLite (`HIS_DB`) | HIS simulator state. |
+| RIS SQLite (`RIS_DB`) | RIS simulator state. |
+<!-- | PostgreSQL | HAPI FHIR resources. | -->
+| Orthanc storage and index | DICOM studies and segmentations. |
+
+## C. Components
 
 | Component | Role | Where |
 |---|---|---|
 | MedBridge integration service | MLLP listener, order intake, matching, job runner, FHIR and HL7 output | `services/integration/` |
-| Inference service | nnU-Net tumor segmentation behind an HTTP contract (plus a GPU-free threshold placeholder) | `services/inference/` |
+| Inference service | nnU-Net tumor segmentation behind an HTTP contract (plus a GPU-free threshold placeholder) | Cloud (Modal) |
 | HIS and RIS simulators | Stand-ins for the hospital order system and the radiology/scanner side | `services/simulators/` |
 | Orthanc | PACS, DICOMweb and the OHIF plugin | Docker |
 | HAPI FHIR + PostgreSQL | FHIR R4 server and its database | Docker |
-| NIFTI-to-DICOM | Converts BraTS NIfTI volumes to DICOM series for the scan library | `NIFTI-to-DICOM/` |
 
-## Quickstart
+
+---
+
+## Demo Video 
+[Alternative Link](https://drive.google.com/file/d/1euNoWW0b4e-ubynYJdGdh8G_K5-oWGgB/view?usp=sharing)
+[![Watch the demo](./assets/cover.png)](./assets/MedBridge_Demo.mp4)
+
+## D. System Features
+
+### D.1 Hospital Information System (HIS) Simulator
+
+Physician Interface: Simulates patient registration and imaging order creation. Generates HL7 v2 `ORM^O01` messages to initiate the imaging workflow.
+
+New Patient
+![HIS Patient Registration](./assets/his_patient_registration.png)
+
+New Imaging Order
+![HIS Imaging Order](./assets/his_imaging_order.png)
+
+Imaging Orders Queue
+![HIS Imaging Order](./assets/imaging_order_queue.png)
+
+### D.2 Radiology Information System (RIS) Simulator
+
+Simulates radiology worklist management, receiving imaging orders and handling imaging workflow updates through HL7 messaging.
+
+![RIS Worklist](./assets/ris_worklist.png)
+
+### D.3 Modality Simulator
+
+Simulates medical imaging acquisition by associating prepared DICOM studies with imaging orders and transferring them to Orthanc.
+
+![Modality Simulator](./assets/modality_simulator.png)
+
+### D.4 HL7 Integration
+
+Handles HL7 v2 communication between hospital systems using MLLP, supporting order transmission (`ORM^O01`) and result reporting (`ORU^R01`).
+
+### D.5 DICOM Storage (Orthanc)
+
+Uses Orthanc as a DICOM server for receiving, storing, and managing imaging studies and AI-generated DICOM-SEG objects.
+
+![Orthanc DICOM Studies](./assets/orthanc_dicom_studies.png)
+
+### D.6 AI-Based Tumor Segmentation
+
+Integrates a trained nnU-Net v2 model for brain tumor segmentation, generating DICOM-SEG objects and quantitative tumor volume measurements. Inference runs in a Docker container deployed on Modal.
+
+### D.7 FHIR Clinical Data Management
+
+Uses HAPI FHIR to store and manage structured clinical resources, including `Patient`, `ServiceRequest`, `ImagingStudy`, `Observation`, `DiagnosticReport`, and `Provenance`.
+
+
+### D.8 Medical Image Visualization (OHIF)
+
+Integrates OHIF Viewer with Orthanc through DICOMweb to visualize medical images and AI-generated segmentation overlays.
+
+Medical Images
+![OHIF Image Viewer](./assets/ohif_image_viewer.png)
+
+
+Segmentation Overlay
+![OHIF Segmentation Overlay](./assets/ohif_segmentation_overlay.png)
+
+### D.9 Automated Result Reporting
+
+Converts AI-generated measurements into FHIR resources and HL7 `ORU^R01` messages, making analysis results available to the hospital systems.
+
+![Clinical Results](./assets/clinical_results.png)
+
+## E. Quickstart
 
 ### Prerequisites
 
@@ -120,7 +220,18 @@ make run             # python -m medbridge   (MLLP :2575 + background worker)
 
 ### 6. Start the simulators
 
-<<VERIFY: paste the exact start commands from services/simulators/README.md. I could not read that file. Expected shape: one command for the HIS (web UI on http://localhost:8001, ORU receiver on :2577) and one for the RIS (MLLP on :2576), each run from its own terminal with the venv active.>>
+Start HIS simulator
+```bash
+cd services/simulators/HIS/
+python app.py 
+```
+
+
+Start RIS simulator
+```bash
+cd services/simulators/RIS/
+python app.py 
+```
 
 ### 7. Run one case end to end
 
@@ -147,7 +258,7 @@ make down            # docker compose down   (add -v to also delete Orthanc and 
 | Orders are accepted but nothing is processed | MedBridge cannot reach `INFERENCE_URL`, Orthanc or HAPI. Check `/health` on the inference service and the MedBridge log. |
 | Jobs stay in retry | Inference timeouts are governed by `INFERENCE_TIMEOUT_S` and attempts by `MAX_ATTEMPTS`. |
 
-## The AI model
+## E. The AI model
 
 ### Task and data
 
@@ -229,7 +340,7 @@ Then set `INFERENCE_URL=http://localhost:8000` in `.env`. Without a GPU, nnU-Net
 
 Modal scales to zero when idle, so the first request after a quiet period includes a container cold start. Raise `INFERENCE_TIMEOUT_S` if that first call times out.
 
-## Configuration reference
+## F. Configuration reference
 
 All settings live in `.env`. Start from `env_example.txt`. Variables marked "secret" must be set by you.
 
@@ -264,7 +375,7 @@ All settings live in `.env`. Start from `env_example.txt`. Variables marked "sec
 
 Some variables appear twice under different names (`HAPI_PORT` and `HAPI_FHIR_PORT`, `MEDBRIDGE_PORT` and `MLLP_PORT`, `RIS_PORT` and `RIS_MLLP_PORT`, `ORTHANC_URL` and `ORTHANC_REST`). Set both to the same value.
 
-## Design decisions
+## G. Design decisions
 
 - **Idempotent intake.** An order is identified by its accession number. A re-sent ORM never creates a second `ServiceRequest` or a second forward to the RIS (`orders.forwarded` flag). FHIR is written first and the RIS second, so a failure at either step answers `AE`, the HIS re-sends, and nothing is duplicated.
 - **Order-independent matching.** Whether the order or the scan arrives first, `reconcile()` re-checks pending studies every tick. Orders and studies that never find a partner raise an alert after `PENDING_TIMEOUT_S`.
@@ -288,7 +399,7 @@ Some variables appear twice under different names (`HAPI_PORT` and `HAPI_FHIR_PO
 | Inference rejects the input (HTTP 422) | Dead-lettered immediately, no retry. |
 | Service restarts mid-job | Job resumes after its last completed step. |
 
-## Repository layout
+## H. Repository layout
 
 ```
 services/
@@ -308,7 +419,7 @@ ohif/                     OHIF configuration
 docs/                     build guide, plan, ADRs
 ```
 
-## Tests
+## I. Tests
 
 ```bash
 make test        # cd services/integration && python -m pytest -q
@@ -363,7 +474,7 @@ python -m pytest -rx                         # show the xfail reason
 - highdicom: https://github.com/ImagingDataCommons/highdicom
 - Modal documentation: https://modal.com/docs
 
-## Author
+# Author
 
 **Sarah Abu Irmeileh**, Medical Computing Researcher and Engineer.
 GitHub: [@SarahAbuirmeileh](https://github.com/SarahAbuirmeileh)
