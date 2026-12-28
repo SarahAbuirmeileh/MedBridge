@@ -1,3 +1,39 @@
+# We deployed our tumor segmentation model as a FastAPI service using Modal.
+
+# Modal builds the environment our application needs to run. It uses Debian
+# Slim and Python 3.11, then installs PyTorch, nnU-Net 2.8.1, and the other
+# required Python packages.
+
+# We also copy our custom trainer into the nnU-Net package. We need it because
+# the trained model was created using this trainer, and nnU-Net must be able
+# to find it when loading the checkpoint.
+
+# The model weights are stored separately in a persistent Modal Volume
+# called "nnunet-brats-weights", which is mounted inside the container
+# at /weights. This means we can update the model weights without rebuilding
+# the entire environment.
+
+# Our application code files (dicom_io, nnunet_model, service, and app)
+# are added to the container at deployment. The app.py file is renamed
+# to medbridge_api.py so we can import it using that name.
+
+# The environment variables tell nnU-Net where to find the model and where
+# to store its required data and results.
+
+# The @modal.asgi_app() decorator tells Modal to serve our FastAPI application
+# as a web service. The web() function imports our application and returns
+# its FastAPI instance.
+
+# When we run "modal deploy", Modal deploys the service and gives it a public
+# URL. Our MedBridge integration service sends a medical study to this URL
+# and receives the segmentation result (DICOM-SEG), tumor volume, and model
+# information.
+
+# The container can run for up to 15 minutes per request. After a request,
+# Modal keeps it running for another 5 minutes in case a new request arrives.
+# If no request arrives during that time, the container shuts down. The next
+# request must start a new container, which causes a cold start.
+
 import pathlib
 import modal
 
