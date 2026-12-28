@@ -1,0 +1,329 @@
+name: inference-image
+
+# PURPOSE
+# -------
+# This workflow builds the MedBridge inference Docker image, tests its basic
+# startup behavior, publishes it to GHCR when the event is allowed to publish,
+# and optionally deploys the published image to Modal.
+#
+# Keep the three operations conceptually separate:
+#   1. Build/test: Does the container package and start as expected?
+#   2. Publish: Should this image become a reusable registry artifact?
+#   3. Deploy: Should that artifact be released to the Modal environment?
+#
+# EVENT BEHAVIOR
+# --------------
+#   PR touching inference files       -> build + smoke test; no image published
+#   push to dev touching those files  -> build + smoke test; no image published
+#   push to main touching those files -> build + smoke test + publish
+#   inference-v1.2.0 tag              -> build + smoke test + publish :1.2.0 + deploy
+#   manual run                        -> build + smoke test + publish; deploy only
+#                                       when the deploy_to_modal checkbox is selected
+#
+# IMPORTANT:
+# - "Publish" means pushing an image to GHCR. It does not mean deploying it.
+# - The smoke test intentionally runs without trained model weights. It checks
+#   the application's expected missing-weights behavior, not segmentation quality.
+# - The deployment job is intended to use the exact image digest produced above.
+#   modal_app.py must actually read IMAGE_REF and use it as its image source.
+
+on:
+  # A push event is eligible only for these branches/tags AND the matching paths.
+  push:
+    branches:
+      - main
+      - dev
+    tags:
+      - "inference-v*"
+    paths:
+      - "services/inference/**"
+      - "requirements.txt"
+      - ".github/workflows/inference-image.yml"
+
+  # branches here means the PR'S TARGET branch, not its source branch.
+  # This lets us validate PRs that propose changes to main or dev.
+  pull_request:
+    branches:
+      - main
+      - dev
+    paths:
+      - "services/inference/**"
+      - "requirements.txt"
+      - ".github/workflows/inference-image.yml"
+
+  # Adds a manual "Run workflow" option in the GitHub Actions tab.
+  workflow_dispatch:
+    inputs:
+      deploy_to_modal:
+        description: "Also deploy to Modal"
+        type: boolean
+        default: false
+
+# Avoid spending runner time on obsolete commits from the same Git ref.
+# github.ref is different for main, dev, and each tag, so a dev run does not
+# cancel a main run. This is not a FIFO queue: pending runs can be replaced too.
+concurrency:
+  group: inference-${{ github.ref }}
+  cancel-in-progress: true
+
+# Shared configuration. env values are available to steps in this workflow.
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: medbridge-inference
+  # Keep this aligned with the nnU-Net version expected by the trained model.
+  # A build argument is available during Docker build; it is not automatically
+  # a runtime environment variable unless the Dockerfile persists it.
+  NNUNET_VERSION: "2.8.1"
+
+jobs:
+  build:
+    # GitHub-hosted Linux runner; appropriate for building a Linux container.
+    # A self-hosted runner is an alternative when custom hardware/software is needed,
+    # but then we must maintain and secure that machine ourselves.
+    runs-on: ubuntu-latest
+
+    # Least-privilege permissions for this job:
+    # contents: read      -> checkout repository source
+    # packages: write     -> publish the container to GHCR
+    # attestations: write -> Allow GitHub Actions to attach information about how the Docker image was built.
+    # id-token: write     -> Allow GitHub Actions to request a temporary identity token needed to verify the build's identity.
+    
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+
+    # Job outputs allow the later deploy-modal job to consume values created here.
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+
+    steps:
+      # Fetch the repository into the runner's workspace.
+      - uses: actions/checkout@v6
+
+      # Create a small, dedicated Docker build context.
+      
+      # Docker COPY paths are relative to the build context, not automatically
+      # relative to the repository root. The Dockerfile expects the inference
+      # files and requirements.txt together at the root of this staged directory.
+      #
+      # This avoids sending unrelated MedBridge services (HIS/RIS/integration, etc.)
+      # into the inference image build context.
+      - name: Stage build context
+        run: |
+          mkdir build-ctx
+          cp -a services/inference/. build-ctx/
+          cp requirements.txt build-ctx/requirements.txt
+          ls -la build-ctx
+
+      # Construct the fully qualified GHCR image repository name.
+      # ${VAR,,} is Bash syntax that lowercases the variable's value.
+      # GITHUB_OUTPUT exposes a step output to later steps as steps.ref.outputs.image.
+      - name: Compute lowercase image name
+        id: ref
+        run: |
+          echo "image=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+
+      # Decide whether this event is allowed to publish.
+      # Triggering the workflow and authorizing a release are separate decisions:
+      # PRs and dev pushes should be tested, but should not publish an image.
+      
+      # Manual runs publish regardless of the deploy checkbox. That checkbox controls
+      # deployment later, not publication. A manual run on a non-default branch may
+      # therefore publish a SHA-tagged image without deploying it.
+      - name: Determine whether to publish
+        id: publish
+        # push to main
+        # push to a versioned tag (e.g, git tag inference-v1.2.0)
+        # manual run
+
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/main" || 
+                "$GITHUB_REF" == refs/tags/inference-v* ||
+                "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then 
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Set up Docker Buildx (BuildKit-based builder).
+      # It supports the build action's cache and output options used below.
+      - uses: docker/setup-buildx-action@v3
+
+      # Authenticate only for runs that will publish.
+      # GITHUB_TOKEN is a short-lived token supplied by GitHub Actions.
+      # packages: write above grants the permission needed to push to GHCR.
+      # PR smoke tests do not need registry login.
+      - name: Log in to GHCR
+        if: steps.publish.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Create image tags and labels using information from GitHub.
+      
+      # latest: default-branch convenience tag (assumes main is the default branch).
+      # sha:    short Git commit identifier, useful for tracing an image to source.
+      # match:  inference-v1.2.0 becomes image tag 1.2.0 (prefix is stripped).
+      # pr:     pull-request reference tag, useful if a PR image is ever exported.
+      
+      # Tags are mutable references; the image digest used for deployment below
+      # identifies the exact image content and is safer for reproducible deployment.
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.ref.outputs.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+            type=match,pattern=inference-v(.*),group=1
+            type=ref,event=pr
+
+      # First build: create a local image so the next step can run it with docker run.
+      
+      # load: true loads the Buildx result into the runner's local Docker image store.
+      # This build is for validation; it does not push to GHCR.
+      # GHA cache reuses BuildKit layers across runs to avoid repeating expensive steps
+      # such as installing Python dependencies when their inputs have not changed.
+      - name: Build (local, for smoke test)
+        uses: docker/build-push-action@v6
+        with:
+          context: build-ctx
+          file: build-ctx/Dockerfile
+          load: true
+          tags: medbridge-inference:ci
+          build-args: |
+            NNUNET_VERSION=${{ env.NNUNET_VERSION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Lightweight container-level check, not a model-accuracy or inference test.
+      
+      # This CI image intentionally has no trained weights mounted at /model.
+      # The application is expected to report HTTP 503 from /health and log the
+      # missing /model/dataset.json file. We treat that specific, expected failure
+      # mode as evidence that the container launched and the application reached
+      # its health-check path.
+      
+      # The loop waits up to about 60 seconds (30 attempts x 2 seconds) for startup.
+      # A single immediate curl could fail just because the app has not started yet.
+      
+      # This does NOT prove that weights load, segmentation works, or predictions
+      # are scientifically correct. Those require a separate test with real weights
+      # and representative input data.
+      - name: Smoke test (no weights)
+        run: |
+          docker run -d --name smoke -p 8000:8000 medbridge-inference:ci
+          expected="No such file or directory: '/model/dataset.json'"
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health || true)
+            if [ "$code" = 503 ] && docker logs smoke 2>&1 | grep -qF "$expected"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs smoke
+          exit 1
+
+      # Second build: produce the registry output.
+      
+      # This repeats the build configuration after the local smoke-test build.
+      # push is false for PR/dev runs and true for main/tag/manual runs.
+      # The build action returns a digest when it pushes; that digest is passed
+      # to the deployment job. BuildKit cache reduces the cost of building again.
+      
+      # Note: using the same inputs does not, by itself, guarantee byte-for-byte
+      # reproducibility; base-image pinning and dependency pinning also matter.
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: build-ctx
+          file: build-ctx/Dockerfile
+          push: ${{ steps.publish.outputs.enabled == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            NNUNET_VERSION=${{ env.NNUNET_VERSION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Attach signed build-provenance information to the published image.
+      # Provenance helps answer: which source/build process produced this artifact?
+      # subject-digest binds the attestation to the exact image content, not just
+      # to a mutable tag. It does not prove that the application is vulnerability-free
+      # or that model predictions are scientifically valid.
+      - name: Attest build provenance
+        if: steps.publish.outputs.enabled == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.ref.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  # Separate deployment job: publishing an artifact is not the same as releasing it.
+  deploy-modal:
+    # Run only after the build job succeeds. A failed build/test prevents deployment.
+    needs: build
+
+    # Deploy on a versioned release tag, or on a manual run where the user selected
+    # the deploy checkbox. A normal push to main publishes but does not deploy.
+    if: >-
+      startsWith(github.ref, 'refs/tags/inference-v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.deploy_to_modal)
+
+    runs-on: ubuntu-latest
+
+    # Associates this job with GitHub's production environment.
+    # Approval gates/secrets are available only if configured in repository settings;
+    # declaring environment: production does not automatically require approval.
+    environment: production
+
+    env:
+      # Modal CLI reads these environment variables to authenticate.
+      # Store their values as GitHub Actions environment/repository secrets.
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+
+      # Form an immutable reference to the exact image pushed by the build job.
+      # IMPORTANT: modal_app.py must read IMAGE_REF and configure its container
+      # to use this registry image. Defining this variable alone does not make Modal
+      # use it. For a private GHCR package, Modal also needs credentials to pull it.
+      IMAGE_REF: ${{ needs.build.outputs.image }}@${{ needs.build.outputs.digest }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      # Use a known Python version for installing/running the Modal CLI.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Modal
+        run: |
+          python -m pip install --upgrade pip
+          pip install modal
+
+      # Deploy the Modal application definition.
+      # The application file must consume IMAGE_REF if the intention is to deploy
+      # the exact GHCR digest created by the build job.
+      - name: Deploy to Modal
+        run: modal deploy services/inference/modal_app.py
+
+      # Optional HTTP health check. Configure MODAL_URL as a GitHub Actions variable.
+      # curl -f fails on HTTP error status codes (for example, 503).
+      # Retries allow the deployed service time to become ready.
+      # This checks service health only; it does not test segmentation correctness.
+      - name: Post-deploy health check
+        if: vars.MODAL_URL != ''
+        run: |
+          curl -fsS \
+            --retry 12 \
+            --retry-delay 15 \
+            --retry-all-errors \
+            "${{ vars.MODAL_URL }}/health"
