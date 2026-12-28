@@ -65,32 +65,26 @@ flowchart LR
 6. MedBridge stores the SEG in the study (in Orthanc), writes the FHIR result resources and sends the volume & SEG to the HIS in an `ORU`.
 7. The doctor opens the study and segmentation in **OHIF**.
 
-### Where state lives
-
-| Store | Holds |
-|---|---|
-| MedBridge SQLite (`MEDBRIDGE_DB`) | Orders, the job queue with per-step progress, and the Orthanc `/changes` cursor. Retries resume from here after a restart. |
-| HIS SQLite (`HIS_DB`) | HIS simulator state. |
-| RIS SQLite (`RIS_DB`) | RIS simulator state. |
-<!-- | PostgreSQL | HAPI FHIR resources. | -->
-| Orthanc storage and index | DICOM studies and segmentations. |
-
-## C. Components
-
-| Component | Role | Where |
-|---|---|---|
-| MedBridge integration service | MLLP listener, order intake, matching, job runner, FHIR and HL7 output | `services/integration/` |
-| Inference service | nnU-Net tumor segmentation behind an HTTP contract (plus a GPU-free threshold placeholder) | Cloud (Modal) |
-| HIS and RIS simulators | Stand-ins for the hospital order system and the radiology/scanner side | `services/simulators/` |
-| Orthanc | PACS, DICOMweb and the OHIF plugin | Docker |
-| HAPI FHIR + PostgreSQL | FHIR R4 server and its database | Docker |
-
-
 ---
 
 ## Demo Video 
 [Alternative Link](https://drive.google.com/file/d/1euNoWW0b4e-ubynYJdGdh8G_K5-oWGgB/view?usp=sharing)
 [![Watch the demo](./assets/cover.png)](./assets/MedBridge_Demo.mp4)
+
+## Engineering & Deployment Highlights
+
+- **End-to-End Integration:** Connects HIS, RIS, PACS, FHIR servers, and AI inference services into one clinical workflow.
+- **Automated Testing:** Comprehensive pytest suite covering HL7 messaging, MLLP communication, order processing, workflow matching, retries, and failure scenarios.
+- **CI/CD Pipeline:** GitHub Actions automatically runs tests and code-quality checks (Ruff) on every push.
+- **Containerization:** Docker and Docker Compose for reproducible infrastructure and service setup.
+- **Cloud Deployment:** Deployed nnU-Net inference as a serverless FastAPI service on Modal.
+- **REST API Design:** Standardized HTTP inference contract with health checks, input validation, and structured responses.
+- **Fault Tolerance:** Automatic retries with exponential backoff, dead-letter handling, duplicate prevention, and resumable jobs.
+- **Data Interoperability:** Implements HL7 v2, FHIR R4, DICOM, and DICOM-SEG standards.
+- **Observability & Workflow Tracking:** Persistent job states, per-step progress tracking, and failure handling across service restarts.
+- **Modular Architecture:** Decoupled services and interchangeable AI backends, allowing the real nnU-Net model and a lightweight placeholder to use the same interface.
+
+---
 
 ## D. System Features
 
@@ -154,6 +148,27 @@ Segmentation Overlay
 Converts AI-generated measurements into FHIR resources and HL7 `ORU^R01` messages, making analysis results available to the hospital systems.
 
 ![Clinical Results](./assets/clinical_results.png)
+
+
+### Where state lives
+
+| Store | Holds |
+|---|---|
+| MedBridge SQLite (`MEDBRIDGE_DB`) | Orders, the job queue with per-step progress, and the Orthanc `/changes` cursor. Retries resume from here after a restart. |
+| HIS SQLite (`HIS_DB`) | HIS simulator state. |
+| RIS SQLite (`RIS_DB`) | RIS simulator state. |
+<!-- | PostgreSQL | HAPI FHIR resources. | -->
+| Orthanc storage and index | DICOM studies and segmentations. |
+
+## C. Components
+
+| Component | Role | Where |
+|---|---|---|
+| MedBridge integration service | MLLP listener, order intake, matching, job runner, FHIR and HL7 output | `services/integration/` |
+| Inference service | nnU-Net tumor segmentation behind an HTTP contract (plus a GPU-free threshold placeholder) | Cloud (Modal) |
+| HIS and RIS simulators | Stand-ins for the hospital order system and the radiology/scanner side | `services/simulators/` |
+| Orthanc | PACS, DICOMweb and the OHIF plugin | Docker |
+| HAPI FHIR + PostgreSQL | FHIR R4 server and its database | Docker |
 
 ## E. Quickstart
 
