@@ -1,9 +1,9 @@
 FROM python:3.11-slim
 
-# Pin nnU-Net to the exact version used during training
+# Use the SAME nnunetv2 version as in training (the notebook prints it after `pip install`).
 ARG NNUNET_VERSION=2.8.1
-
-# Default to CPU-only PyTorch wheels to minimize image size.
+# CPU wheels by default (small image). For a GPU build use:
+#   --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121   (pick the CUDA build that matches your driver)
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 
 # Fail early if the nnU-Net version is not explicitly provided.

@@ -64,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # Stage the Docker build context.
+      # Stage the build context: inference sources first, then the root requirements.txt on top.
       - name: Stage build context
         run: |
           mkdir build-ctx
@@ -72,7 +72,7 @@ jobs:
           cp requirements.txt build-ctx/requirements.txt
           ls -la build-ctx
 
-      # Compute lowercase GHCR image name.
+      # GHCR requires a lowercase name; github.repository here is "SarahAbuirmeileh/MedBridge".
       - name: Compute lowercase image name
         id: ref
         run: |
@@ -146,7 +146,7 @@ jobs:
         with:
           context: build-ctx
           file: build-ctx/Dockerfile
-          push: ${{ steps.publish.outputs.enabled == 'true' }}
+          push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
